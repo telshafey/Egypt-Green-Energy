@@ -53,6 +53,10 @@ import {
   Network,
   Video,
   Building,
+  FileText,
+  BookOpen,
+  Download,
+  Link2,
 } from 'lucide-react';
 import {
   auth,
@@ -104,6 +108,11 @@ import {
   DEFAULT_VENDOR_BRANDS,
   DEFAULT_ESTIMATOR_CONFIG,
   EstimatorSettingsData,
+  DEFAULT_PROFILE_PDF_AR,
+  DEFAULT_PROFILE_PDF_EN,
+  uploadCompanyProfilePdf,
+  resetCompanyProfilePdf,
+  resolveCompanyProfilePdfUrl,
 } from '../services/firebaseService';
 import { optimizeImageForDatabase, formatBytes } from '../utils/imageUploadHelper';
 import { LightCurrentSystem, ProjectItem, Language, VendorBrandItem } from '../types';
@@ -114,6 +123,7 @@ import { checkLoginRateLimit, recordFailedLoginAttempt, resetLoginRateLimit } fr
 import { ImageEditorModal, ImageEditorResult } from './ImageEditorModal';
 import { MediaPickerModal } from './MediaPickerModal';
 import { STOCK_ENGINEERING_IMAGES } from '../data/stockEngineeringImages';
+import { CompanyProfileModal, triggerProfilePdfDownload } from './CompanyProfileSection';
 
 interface AdminDashboardProps {
   currentLang: Language;
@@ -123,6 +133,7 @@ interface AdminDashboardProps {
 
 type AdminTab =
   | 'general'
+  | 'profile'
   | 'stats'
   | 'about'
   | 'heritage'
@@ -284,6 +295,92 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [vendors, setVendors] = useState<VendorBrandItem[]>(DEFAULT_VENDOR_BRANDS);
   const [editingVendor, setEditingVendor] = useState<VendorBrandItem | null>(null);
   const [isAddingVendor, setIsAddingVendor] = useState<boolean>(false);
+
+  // Company Profile PDF Management States
+  const [uploadingProfileLang, setUploadingProfileLang] = useState<'ar' | 'en' | null>(null);
+  const [previewProfileModalLang, setPreviewProfileModalLang] = useState<'ar' | 'en' | null>(null);
+
+  const handleProfilePdfUpload = async (lang: 'ar' | 'en', file?: File) => {
+    if (!file) return;
+    setUploadingProfileLang(lang);
+    try {
+      showToast(
+        lang === 'ar' ? 'جارِ رفع وحفظ ملف البروفايل العربي في فايربيز...' : 'Uploading English Company Profile PDF...',
+        'info'
+      );
+      const existingUrl = lang === 'ar' ? settings.profileArUrl : settings.profileEnUrl;
+      const existingChunks = lang === 'ar' ? settings.profileArChunkCount : settings.profileEnChunkCount;
+      const res = await uploadCompanyProfilePdf(
+        file,
+        lang,
+        existingUrl,
+        existingChunks,
+        activeAdminUser?.email || currentUser?.email || 'admin'
+      );
+      const updatedSettings: SiteSettingsData =
+        lang === 'ar'
+          ? {
+              ...settings,
+              profileArUrl: res.url,
+              profileArChunkCount: res.chunkCount,
+              profileArFileSizeKb: res.fileSizeKb,
+              profileArUpdatedAt: res.updatedAt,
+            }
+          : {
+              ...settings,
+              profileEnUrl: res.url,
+              profileEnChunkCount: res.chunkCount,
+              profileEnFileSizeKb: res.fileSizeKb,
+              profileEnUpdatedAt: res.updatedAt,
+            };
+      setSettings(updatedSettings);
+      if (onSettingsUpdated) onSettingsUpdated(updatedSettings);
+      showToast(`تم تحديث وحفظ ملف البروفايل (${lang === 'ar' ? 'العربي' : 'الإنجليزي'}) بنجاح (${res.fileSizeKb} KB)`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر رفع ملف الـ PDF';
+      showToast(msg, 'error');
+    } finally {
+      setUploadingProfileLang(null);
+    }
+  };
+
+  const handleResetProfilePdf = async (lang: 'ar' | 'en') => {
+    setIsSaving(true);
+    try {
+      const existingUrl = lang === 'ar' ? settings.profileArUrl : settings.profileEnUrl;
+      const existingChunks = lang === 'ar' ? settings.profileArChunkCount : settings.profileEnChunkCount;
+      const patch = await resetCompanyProfilePdf(
+        lang,
+        existingUrl,
+        existingChunks,
+        activeAdminUser?.email || currentUser?.email || 'admin'
+      );
+      const updated = { ...settings, ...patch };
+      setSettings(updated);
+      if (onSettingsUpdated) onSettingsUpdated(updated);
+      showToast(`تمت استعادة النسخة الافتراضية المعتمدة (${lang === 'ar' ? 'العربية' : 'الإنجليزية'}) بنجاح`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر استعادة الملف الافتراضي';
+      showToast(msg, 'error');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDownloadProfileFromAdmin = async (lang: 'ar' | 'en') => {
+    const rawUrl = lang === 'ar' ? settings.profileArUrl : settings.profileEnUrl;
+    const chunkCount = lang === 'ar' ? settings.profileArChunkCount : settings.profileEnChunkCount;
+    const fallback = lang === 'ar' ? DEFAULT_PROFILE_PDF_AR : DEFAULT_PROFILE_PDF_EN;
+    const { url, isObjectUrl } = await resolveCompanyProfilePdfUrl(rawUrl, chunkCount, fallback);
+    const filename =
+      lang === 'ar'
+        ? 'Egypt_Green_Energy_Company_Profile_AR.pdf'
+        : 'Egypt_Green_Energy_Company_Profile_EN.pdf';
+    triggerProfilePdfDownload(url, filename);
+    if (isObjectUrl) {
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+  };
 
   // Estimator Sandbox / Simulator States
   const [simFacilityType, setSimFacilityType] = useState<string>('office');
@@ -1127,6 +1224,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       ...settings,
       showStats: visible,
       showAbout: visible,
+      showCompanyProfile: visible,
       showHeritage: visible,
       showSystems: visible,
       showProjects: visible,
@@ -1565,6 +1663,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {[
               // 1. Content & Brand
               { id: 'general' as AdminTab, label: 'الهوية والواجهة (Hero)', icon: <Settings className="w-4 h-4" />, suite: 'content' },
+              { id: 'profile' as AdminTab, label: 'ملف الشركة (PDF عربي / إنجليزي)', icon: <FileText className="w-4 h-4 text-emerald-400" />, suite: 'content', badge: 'AR / EN', badgeColor: 'bg-emerald-500/20 text-emerald-300' },
               { id: 'headers' as AdminTab, label: 'عناوين ومقدمات الأقسام', icon: <LayoutGrid className="w-4 h-4" />, suite: 'content' },
               { id: 'about' as AdminTab, label: 'من نحن والرؤية والرسالة', icon: <Compass className="w-4 h-4" />, suite: 'content' },
               { id: 'heritage' as AdminTab, label: 'الجذور التاريخية (طاقة ومياه)', icon: <History className="w-4 h-4" />, suite: 'content' },
@@ -1588,13 +1687,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 badge: `${[
                   settings.showStats !== false,
                   settings.showAbout !== false,
+                  settings.showCompanyProfile !== false,
                   settings.showHeritage !== false,
                   settings.showSystems !== false,
                   settings.showProjects !== false,
                   settings.showConfigurator !== false,
                   settings.showPartners !== false,
                   settings.showContact !== false,
-                ].filter(Boolean).length}/8`,
+                ].filter(Boolean).length}/9`,
               },
               {
                 id: 'inquiries' as AdminTab,
@@ -2855,13 +2955,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {[
                         settings.showStats !== false,
                         settings.showAbout !== false,
+                        settings.showCompanyProfile !== false,
                         settings.showHeritage !== false,
                         settings.showSystems !== false,
                         settings.showProjects !== false,
                         settings.showConfigurator !== false,
                         settings.showPartners !== false,
                         settings.showContact !== false,
-                      ].filter(Boolean).length} من 8 أقسام ظاهرة حالياً في الموقع
+                      ].filter(Boolean).length} من 9 أقسام ظاهرة حالياً في الموقع
                     </span>
                   </div>
                 </div>
@@ -2871,7 +2972,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              {/* Grid of 8 Sections with Individual Toggles */}
+              {/* Grid of Sections with Individual Toggles */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {[
                   {
@@ -2887,6 +2988,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     badge: 'About Us',
                     desc: 'عرض نبذة الكيان المسجل عام 2014، الرؤية والرسالة، والمعايير الحاكمة لتنفيذ مشروعات أنظمة التيار الخفيف وتكنولوجيا المنشآت.',
                     icon: Compass,
+                  },
+                  {
+                    key: 'showCompanyProfile' as keyof SiteSettingsData,
+                    title: 'الملف التعريفي للشركة (PDF عربي وإنجليزي)',
+                    badge: 'Company Profile PDF',
+                    desc: 'قسم استعراض وتحميل بروفايل الشركة الرسمي (12 صفحة) بالنسختين العربية والإنجليزية للمناقصات والاستشاريين.',
+                    icon: FileText,
                   },
                   {
                     key: 'showHeritage' as keyof SiteSettingsData,
@@ -6989,6 +7097,490 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           )}
 
+          {/* TAB: COMPANY PROFILE PDF MANAGER (AR & EN) */}
+          {activeTab === 'profile' && (
+            <div className="space-y-6">
+              {/* Top Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+                <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <FileText className="w-5 h-5 text-emerald-400" />
+                    <h2 className="text-lg sm:text-xl font-bold text-white">
+                      إدارة وتحديث ملف الشركة التعريفي (Company Profile PDF)
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    تحكم كامل في عرض وتحديث النسختين العربية والإنجليزية من ملف الشركة (PDF)، سواء برفع ملف جديد من جهازك مباشرةً إلى قاعدة البيانات أو ربطه برابط خارجي أو تعديل عناوين القسم.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSectionVisibility('showCompanyProfile')}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      settings.showCompanyProfile !== false
+                        ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/60 hover:bg-emerald-900/60'
+                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                    }`}
+                  >
+                    {settings.showCompanyProfile !== false ? (
+                      <>
+                        <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>القسم ظاهر بالموقع</span>
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                        <span>القسم مخفي</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSaveSettings()}
+                    disabled={isSaving}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs sm:text-sm shadow-md transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{isSaving ? 'جارِ الحفظ...' : 'حفظ ونشر التعديلات'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Dual Edition Management Cards */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* 1. ARABIC PROFILE PDF CARD */}
+                {(() => {
+                  const arUrl = settings.profileArUrl || DEFAULT_PROFILE_PDF_AR;
+                  const isChunked = arUrl.startsWith('firestore-chunks://');
+                  const isDefault = arUrl === DEFAULT_PROFILE_PDF_AR;
+                  const arEnabled = settings.profileArEnabled !== false;
+
+                  return (
+                    <div className="p-5 sm:p-6 rounded-2xl bg-slate-950 border border-slate-800 space-y-4 flex flex-col justify-between">
+                      <div className="space-y-4">
+                        {/* Header Row */}
+                        <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-9 h-9 rounded-xl bg-emerald-950 border border-emerald-800/70 flex items-center justify-center text-emerald-400 shrink-0">
+                              <BookOpen className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <h3 className="text-sm font-bold text-white">النسخة العربية (AR Edition)</h3>
+                              <span className="text-[11px] font-mono text-slate-400">
+                                {isDefault
+                                  ? 'المصدر: النسخة المدمجة الافتراضية (2026)'
+                                  : isChunked
+                                  ? 'المصدر: ملف مرفوع ومخزن في فايربيز'
+                                  : 'المصدر: رابط خارجي مخصص'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={arEnabled}
+                              onChange={(e) => setSettings({ ...settings, profileArEnabled: e.target.checked })}
+                              className="w-4 h-4 rounded text-emerald-600 bg-slate-900 border-slate-700 cursor-pointer"
+                            />
+                            <span>{arEnabled ? 'مفعلة' : 'معطلة'}</span>
+                          </label>
+                        </div>
+
+                        {/* Preview & Quick Actions Bar */}
+                        <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[11px] font-mono text-slate-300">
+                            <span className="text-emerald-400 font-bold">PDF</span>
+                            <span className="mx-1.5 text-slate-600">·</span>
+                            <span>{settings.profileArFileSizeKb || 755} KB</span>
+                            {settings.profileArUpdatedAt && (
+                              <>
+                                <span className="mx-1.5 text-slate-600">·</span>
+                                <span className="text-slate-400">
+                                  آخر تحديث: {new Date(settings.profileArUpdatedAt).toLocaleDateString('ar-EG')}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewProfileModalLang('ar')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>معاينة حية</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadProfileFromAdmin('ar')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>تحميل</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Title & Version Fields */}
+                        <div className="space-y-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-300 mb-1">
+                              عنوان البطاقة (بالعربية)
+                            </label>
+                            <input
+                              type="text"
+                              value={settings.profileArTitle || ''}
+                              onChange={(e) => setSettings({ ...settings, profileArTitle: e.target.value })}
+                              placeholder="ملف الشركة التعريفي — النسخة العربية"
+                              className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-300 mb-1">
+                              سطر الإصدار وعدد الصفحات
+                            </label>
+                            <input
+                              type="text"
+                              value={settings.profileArVersion || ''}
+                              onChange={(e) => setSettings({ ...settings, profileArVersion: e.target.value })}
+                              placeholder="12 صفحة · إصدار 2026 · جاهز للتأهيل والمناقصات"
+                              className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Upload New PDF from Computer */}
+                        <div className="p-3.5 rounded-xl bg-slate-900/70 border border-dashed border-slate-700 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-white">رفع نسخة عربية جديدة (PDF)</span>
+                            <span className="text-[10px] font-mono text-slate-400">حد أقصى 4 MB</span>
+                          </div>
+                          <label className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors cursor-pointer">
+                            {uploadingProfileLang === 'ar' ? (
+                              <>
+                                <RefreshCw className="w-4 h-4 animate-spin" />
+                                <span>جارِ الرفع والتجزئة الآمنة في فايربيز...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-4 h-4" />
+                                <span>اختيار ورفع ملف PDF عربي من جهازك</span>
+                              </>
+                            )}
+                            <input
+                              type="file"
+                              accept="application/pdf,.pdf"
+                              disabled={uploadingProfileLang !== null}
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) handleProfilePdfUpload('ar', f);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        </div>
+
+                        {/* Or Custom URL Input */}
+                        <div>
+                          <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 mb-1">
+                            <Link2 className="w-3.5 h-3.5 text-slate-400" />
+                            <span>أو رابط مباشر للملف (URL / مسار محلي)</span>
+                          </label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={isChunked ? '' : arUrl}
+                            onChange={(e) =>
+                              setSettings({
+                                ...settings,
+                                profileArUrl: e.target.value,
+                                profileArChunkCount: 0,
+                              })
+                            }
+                            placeholder={isChunked ? 'مخزن حالياً في فايربيز (أدخل رابطاً للاستبدال)' : DEFAULT_PROFILE_PDF_AR}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-500 text-left"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Reset Button */}
+                      {!isDefault && (
+                        <div className="pt-3 border-t border-slate-800 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => handleResetProfilePdf('ar')}
+                            disabled={isSaving}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px] font-semibold transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>استعادة النسخة العربية الافتراضية (2026)</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* 2. ENGLISH PROFILE PDF CARD */}
+                {(() => {
+                  const enUrl = settings.profileEnUrl || DEFAULT_PROFILE_PDF_EN;
+                  const isChunked = enUrl.startsWith('firestore-chunks://');
+                  const isDefault = enUrl === DEFAULT_PROFILE_PDF_EN;
+                  const enEnabled = settings.profileEnEnabled !== false;
+
+                  return (
+                    <div className="p-5 sm:p-6 rounded-2xl bg-slate-950 border border-slate-800 space-y-4 flex flex-col justify-between">
+                      <div className="space-y-4">
+                        {/* Header Row */}
+                        <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-9 h-9 rounded-xl bg-sky-950 border border-sky-800/70 flex items-center justify-center text-sky-400 shrink-0">
+                              <BookOpen className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <h3 className="text-sm font-bold text-white">النسخة الإنجليزية (English Edition)</h3>
+                              <span className="text-[11px] font-mono text-slate-400">
+                                {isDefault
+                                  ? 'المصدر: النسخة المدمجة الافتراضية (2026)'
+                                  : isChunked
+                                  ? 'المصدر: ملف مرفوع ومخزن في فايربيز'
+                                  : 'المصدر: رابط خارجي مخصص'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={enEnabled}
+                              onChange={(e) => setSettings({ ...settings, profileEnEnabled: e.target.checked })}
+                              className="w-4 h-4 rounded text-emerald-600 bg-slate-900 border-slate-700 cursor-pointer"
+                            />
+                            <span>{enEnabled ? 'مفعلة' : 'معطلة'}</span>
+                          </label>
+                        </div>
+
+                        {/* Preview & Quick Actions Bar */}
+                        <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[11px] font-mono text-slate-300">
+                            <span className="text-sky-400 font-bold">PDF</span>
+                            <span className="mx-1.5 text-slate-600">·</span>
+                            <span>{settings.profileEnFileSizeKb || 670} KB</span>
+                            {settings.profileEnUpdatedAt && (
+                              <>
+                                <span className="mx-1.5 text-slate-600">·</span>
+                                <span className="text-slate-400">
+                                  آخر تحديث: {new Date(settings.profileEnUpdatedAt).toLocaleDateString('ar-EG')}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewProfileModalLang('en')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/40 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>معاينة حية</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadProfileFromAdmin('en')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>تحميل</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Title & Version Fields */}
+                        <div className="space-y-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-300 mb-1">
+                              عنوان البطاقة (بالإنجليزية)
+                            </label>
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={settings.profileEnTitle || ''}
+                              onChange={(e) => setSettings({ ...settings, profileEnTitle: e.target.value })}
+                              placeholder="Company Profile — English Edition"
+                              className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 text-left"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-300 mb-1">
+                              سطر الإصدار وعدد الصفحات (English)
+                            </label>
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={settings.profileEnVersion || ''}
+                              onChange={(e) => setSettings({ ...settings, profileEnVersion: e.target.value })}
+                              placeholder="12 Pages · 2026 Edition · Consultant & Tender Ready"
+                              className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 text-left"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Upload New PDF from Computer */}
+                        <div className="p-3.5 rounded-xl bg-slate-900/70 border border-dashed border-slate-700 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-white">رفع نسخة إنجليزية جديدة (PDF)</span>
+                            <span className="text-[10px] font-mono text-slate-400">حد أقصى 4 MB</span>
+                          </div>
+                          <label className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-colors cursor-pointer">
+                            {uploadingProfileLang === 'en' ? (
+                              <>
+                                <RefreshCw className="w-4 h-4 animate-spin" />
+                                <span>جارِ الرفع والتجزئة الآمنة في فايربيز...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-4 h-4" />
+                                <span>اختيار ورفع ملف PDF إنجليزي من جهازك</span>
+                              </>
+                            )}
+                            <input
+                              type="file"
+                              accept="application/pdf,.pdf"
+                              disabled={uploadingProfileLang !== null}
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) handleProfilePdfUpload('en', f);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        </div>
+
+                        {/* Or Custom URL Input */}
+                        <div>
+                          <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 mb-1">
+                            <Link2 className="w-3.5 h-3.5 text-slate-400" />
+                            <span>أو رابط مباشر للملف (URL / مسار محلي)</span>
+                          </label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={isChunked ? '' : enUrl}
+                            onChange={(e) =>
+                              setSettings({
+                                ...settings,
+                                profileEnUrl: e.target.value,
+                                profileEnChunkCount: 0,
+                              })
+                            }
+                            placeholder={isChunked ? 'مخزن حالياً في فايربيز (أدخل رابطاً للاستبدال)' : DEFAULT_PROFILE_PDF_EN}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-500 text-left"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Reset Button */}
+                      {!isDefault && (
+                        <div className="pt-3 border-t border-slate-800 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => handleResetProfilePdf('en')}
+                            disabled={isSaving}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px] font-semibold transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>استعادة النسخة الإنجليزية الافتراضية (2026)</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Section Header Texts Customization (AR & EN) */}
+              <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-4">
+                <h3 className="text-sm font-bold text-emerald-400">
+                  تعديل عناوين ووصف قسم ملف الشركة على الموقع (عربي وإنجليزي)
+                </h3>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">الشارة العلوية (عربي)</label>
+                    <input
+                      type="text"
+                      value={settings.profileSectionKickerAr || ''}
+                      onChange={(e) => setSettings({ ...settings, profileSectionKickerAr: e.target.value })}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Section Kicker (English)</label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={settings.profileSectionKickerEn || ''}
+                      onChange={(e) => setSettings({ ...settings, profileSectionKickerEn: e.target.value })}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 text-left"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">العنوان الرئيسي (عربي)</label>
+                    <input
+                      type="text"
+                      value={settings.profileSectionTitleAr || ''}
+                      onChange={(e) => setSettings({ ...settings, profileSectionTitleAr: e.target.value })}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Section Title (English)</label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={settings.profileSectionTitleEn || ''}
+                      onChange={(e) => setSettings({ ...settings, profileSectionTitleEn: e.target.value })}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 text-left"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">الوصف المختصر (عربي)</label>
+                    <textarea
+                      rows={2}
+                      value={settings.profileSectionSubtitleAr || ''}
+                      onChange={(e) => setSettings({ ...settings, profileSectionSubtitleAr: e.target.value })}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 leading-relaxed"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Section Subtitle (English)</label>
+                    <textarea
+                      rows={2}
+                      dir="ltr"
+                      value={settings.profileSectionSubtitleEn || ''}
+                      onChange={(e) => setSettings({ ...settings, profileSectionSubtitleEn: e.target.value })}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 leading-relaxed text-left"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
         </main>
       </div>
 
@@ -7080,6 +7672,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             await imageEditorState.onSaveCallback(result);
           }
         }}
+      />
+
+      {/* Live Preview Modal for Company Profile PDF inside Admin Portal */}
+      <CompanyProfileModal
+        isOpen={previewProfileModalLang !== null}
+        initialLang={previewProfileModalLang || 'ar'}
+        uiLang={currentLang}
+        customSettings={settings}
+        onClose={() => setPreviewProfileModalLang(null)}
       />
     </div>
   );

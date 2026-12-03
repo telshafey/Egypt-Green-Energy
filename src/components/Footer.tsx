@@ -1,7 +1,7 @@
 import React from 'react';
 import { Language, NavSection } from '../types';
 import { content } from '../data/translations';
-import { ArrowUp, MapPin, Phone, Mail, MessageCircle } from 'lucide-react';
+import { ArrowUp, MapPin, Phone, Mail, MessageCircle, FileText } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
 import { SiteSettingsData } from '../services/firebaseService';
@@ -9,9 +9,11 @@ import { SiteSettingsData } from '../services/firebaseService';
 interface FooterProps {
   currentLang: Language;
   onNavigate: (section: NavSection) => void;
+  onOpenProfileViewer?: (docLang: 'ar' | 'en') => void;
   customSettings?: SiteSettingsData | null;
   sectionVisibility?: {
     showAbout?: boolean;
+    showCompanyProfile?: boolean;
     showSystems?: boolean;
     showProjects?: boolean;
     showConfigurator?: boolean;
@@ -20,7 +22,13 @@ interface FooterProps {
   };
 }
 
-export const Footer: React.FC<FooterProps> = ({ currentLang, onNavigate, customSettings, sectionVisibility }) => {
+export const Footer: React.FC<FooterProps> = ({
+  currentLang,
+  onNavigate,
+  onOpenProfileViewer,
+  customSettings,
+  sectionVisibility,
+}) => {
   const t = content[currentLang];
   const activeAddress = customSettings?.address || t.contact.officeAddress;
   const activePhonePrimary = customSettings?.phonePrimary || t.contact.phonePrimary;
@@ -61,6 +69,33 @@ export const Footer: React.FC<FooterProps> = ({ currentLang, onNavigate, customS
               <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]" />
               <span>{t.footer.crNumber}</span>
             </div>
+
+            {onOpenProfileViewer &&
+              sectionVisibility?.showCompanyProfile !== false &&
+              (customSettings?.profileArEnabled !== false || customSettings?.profileEnEnabled !== false) && (
+                <div className="pt-2 flex flex-wrap items-center gap-2">
+                  {customSettings?.profileArEnabled !== false && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfileViewer('ar')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0f1a34] hover:bg-[#16254a] border border-[#1e2e50] text-xs font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-[#22c55e]" />
+                      <span>{currentLang === 'ar' ? 'ملف الشركة PDF (عربي)' : 'Profile PDF (AR)'}</span>
+                    </button>
+                  )}
+                  {customSettings?.profileEnEnabled !== false && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfileViewer('en')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0f1a34] hover:bg-[#16254a] border border-[#1e2e50] text-xs font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-[#38bdf8]" />
+                      <span>{currentLang === 'ar' ? 'ملف الشركة PDF (EN)' : 'Company Profile (EN)'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
           </div>
 
           {/* Quick Links */}

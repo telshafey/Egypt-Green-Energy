@@ -18,6 +18,7 @@ import { ContactSection } from './components/ContactSection';
 import { Footer } from './components/Footer';
 import { AdminDashboard } from './components/AdminDashboard';
 import { SubpageHeader } from './components/SubpageHeader';
+import { CompanyProfileSection, CompanyProfileModal } from './components/CompanyProfileSection';
 import {
   SiteSettingsData,
   getSiteSettings,
@@ -57,6 +58,7 @@ export default function App() {
   const [liveSystems, setLiveSystems] = useState<LightCurrentSystem[] | null>(null);
   const [liveProjects, setLiveProjects] = useState<ProjectItem[] | null>(null);
   const [liveVendors, setLiveVendors] = useState<VendorBrandItem[] | null>(null);
+  const [profileModalLang, setProfileModalLang] = useState<'ar' | 'en' | null>(null);
 
   // Path routing without hash - check on initial load & popstate
   useEffect(() => {
@@ -254,6 +256,16 @@ export default function App() {
               <AboutSection currentLang={currentLang} customSettings={liveSettings} />
             )}
 
+            {/* 2B. Official Company Profile Dossier (AR & EN PDF Interactive Showcase) */}
+            {liveSettings?.showCompanyProfile !== false && (
+              <CompanyProfileSection
+                currentLang={currentLang}
+                customSettings={liveSettings}
+                onNavigate={handleNavigate}
+                onOpenViewer={(docLang) => setProfileModalLang(docLang)}
+              />
+            )}
+
             {/* 3. Engineering Fundamentals Strip (Stats & Credibility Metrics) */}
             {liveSettings?.showStats !== false && (
               <StatsStrip currentLang={currentLang} customSettings={liveSettings} />
@@ -443,6 +455,14 @@ export default function App() {
             {liveSettings?.showAbout !== false && (
               <AboutSection currentLang={currentLang} customSettings={liveSettings} />
             )}
+            {liveSettings?.showCompanyProfile !== false && (
+              <CompanyProfileSection
+                currentLang={currentLang}
+                customSettings={liveSettings}
+                onNavigate={handleNavigate}
+                onOpenViewer={(docLang) => setProfileModalLang(docLang)}
+              />
+            )}
             {liveSettings?.showHeritage === true && (
               <HeritageOverview currentLang={currentLang} customSettings={liveSettings} />
             )}
@@ -569,8 +589,19 @@ export default function App() {
       <Footer
         currentLang={currentLang}
         onNavigate={handleNavigate}
+        onOpenProfileViewer={(docLang) => setProfileModalLang(docLang)}
         customSettings={liveSettings}
         sectionVisibility={liveSettings || undefined}
+      />
+
+      {/* Interactive Bilingual Company Profile PDF Reader Modal */}
+      <CompanyProfileModal
+        isOpen={profileModalLang !== null}
+        initialLang={profileModalLang || currentLang}
+        uiLang={currentLang}
+        customSettings={liveSettings}
+        onClose={() => setProfileModalLang(null)}
+        onNavigateContact={() => handleNavigate('contact')}
       />
     </div>
   );

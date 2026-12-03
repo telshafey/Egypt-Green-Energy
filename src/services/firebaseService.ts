@@ -28,6 +28,9 @@ import {
 
 import { optimizeImageForDatabase, OptimizeImageOptions } from '../utils/imageUploadHelper';
 
+export const DEFAULT_PROFILE_PDF_AR = '/assets/aistudio/Egypt_Green_Energy_Company_Profile_AR_96aab80c.pdf';
+export const DEFAULT_PROFILE_PDF_EN = '/assets/aistudio/Egypt_Green_Energy_Company_Profile_EN_d5a58fbb.pdf';
+
 export interface EstimatorSettingsData {
   // Cabling density (m² per drop)
   cablingOfficeDensity?: number;
@@ -220,12 +223,35 @@ export interface SiteSettingsData {
   footerAboutAr?: string;
   footerAboutEn?: string;
 
+  // Company Profile PDF Settings (AR & EN)
+  profileSectionKickerAr?: string;
+  profileSectionKickerEn?: string;
+  profileSectionTitleAr?: string;
+  profileSectionTitleEn?: string;
+  profileSectionSubtitleAr?: string;
+  profileSectionSubtitleEn?: string;
+  profileArEnabled?: boolean;
+  profileArTitle?: string;
+  profileArVersion?: string;
+  profileArUrl?: string;
+  profileArChunkCount?: number;
+  profileArFileSizeKb?: number;
+  profileArUpdatedAt?: string;
+  profileEnEnabled?: boolean;
+  profileEnTitle?: string;
+  profileEnVersion?: string;
+  profileEnUrl?: string;
+  profileEnChunkCount?: number;
+  profileEnFileSizeKb?: number;
+  profileEnUpdatedAt?: string;
+
   // BOQ Estimator Full Control Configuration
   estimatorConfig?: EstimatorSettingsData;
 
   // Visibility Flags
   showStats?: boolean;
   showAbout?: boolean;
+  showCompanyProfile?: boolean;
   showHeritage?: boolean;
   showSystems?: boolean;
   showProjects?: boolean;
@@ -632,12 +658,31 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsData = {
   footerAboutAr: 'شركة مصر للطاقة الخضراء ذ.م.م تأسست عام 2014. قطاع رائد في تصميم وتوريد وتركيب وبرمجة أنظمة التيار الخفيف (ELV) والحلول التكنولوجية للمباني والمنشآت الذكية.',
   footerAboutEn: 'Egypt Green Energy L.L.C founded in 2014. A pioneering division for the engineering design, supply, installation, and programming of Low Current (ELV) and smart building technology solutions.',
 
+  // Company Profile PDF Settings (AR & EN)
+  profileSectionKickerAr: 'ملف الشركة والتأهيل المسبق',
+  profileSectionKickerEn: 'Company Profile & Prequalification',
+  profileSectionTitleAr: 'الملف التعريفي الرسمي لشركة مصر للطاقة الخضراء (PDF)',
+  profileSectionTitleEn: 'Official Company Profile & ELV Capability Dossier',
+  profileSectionSubtitleAr: 'استعرض أو حمّل الملف التعريفي الكامل (12 صفحة) متضمناً مجالات التيار الخفيف، منهجية التنفيذ، مصفوفة القطاعات، ضوابط الجودة، والتقنيات المعتمدة باللغتين العربية والإنجليزية.',
+  profileSectionSubtitleEn: 'View online or download our 12-page engineering profile covering ELV disciplines, 5-stage delivery workflow, sector matrix, QA/OTDR testing, and vendor prequalification documents.',
+  profileArEnabled: true,
+  profileArTitle: 'ملف الشركة التعريفي — النسخة العربية',
+  profileArVersion: '12 صفحة · إصدار 2026 · جاهز للتأهيل والمناقصات',
+  profileArUrl: DEFAULT_PROFILE_PDF_AR,
+  profileArFileSizeKb: 755,
+  profileEnEnabled: true,
+  profileEnTitle: 'Company Profile — English Edition',
+  profileEnVersion: '12 Pages · 2026 Edition · Consultant & Tender Ready',
+  profileEnUrl: DEFAULT_PROFILE_PDF_EN,
+  profileEnFileSizeKb: 670,
+
   // BOQ Estimator Full Control Configuration
   estimatorConfig: DEFAULT_ESTIMATOR_CONFIG,
 
   // Visibility Flags
   showStats: true,
   showAbout: true,
+  showCompanyProfile: true,
   showHeritage: false,
   showSystems: true,
   showProjects: true,
@@ -1262,6 +1307,179 @@ export function subscribeToMediaAssets(callback: (assets: MediaAssetData[]) => v
     console.warn('Real-time media assets listener setup failed:', err);
     return () => {};
   }
+}
+
+// 8B. Company Profile PDF Storage (Chunked in settings/ collection to stay well below 1MB Firestore doc limit)
+const PDF_CHUNK_CHAR_SIZE = 400000;
+const PDF_CHUNK_PREFIX = 'firestore-chunks://';
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, Array.from(sub));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function cleanupProfileChunks(chunkPrefixUrl?: string, chunkCount?: number): Promise<void> {
+  if (!chunkPrefixUrl || !chunkPrefixUrl.startsWith(PDF_CHUNK_PREFIX) || !chunkCount) return;
+  const baseKey = chunkPrefixUrl.slice(PDF_CHUNK_PREFIX.length);
+  await Promise.all(
+    Array.from({ length: chunkCount }, (_, i) =>
+      deleteDoc(doc(db, 'settings', `${baseKey}_chunk_${i}`)).catch(() => undefined)
+    )
+  );
+}
+
+export async function uploadCompanyProfilePdf(
+  file: File,
+  lang: 'ar' | 'en',
+  existingUrl?: string,
+  existingChunkCount?: number,
+  actorEmail = 'admin'
+): Promise<{
+  url: string;
+  chunkCount: number;
+  fileSizeKb: number;
+  updatedAt: string;
+}> {
+  if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+    throw new Error('يرجى اختيار ملف بصيغة PDF فقط.');
+  }
+  const maxBytes = 4 * 1024 * 1024; // 4 MB cap for Firestore chunked storage
+  if (file.size > maxBytes) {
+    throw new Error('حجم ملف الـ PDF يتجاوز الحد المسموح للرفع المباشر (4 ميجابايت). للملفات الأكبر يمكنك رفعه على رابط خارجي وإلصاق الرابط.');
+  }
+
+  const buffer = await file.arrayBuffer();
+  const base64 = arrayBufferToBase64(buffer);
+  const totalChunks = Math.ceil(base64.length / PDF_CHUNK_CHAR_SIZE);
+  const baseKey = `profile_pdf_${lang}_${Date.now()}`;
+
+  // Upload chunks sequentially/batched into settings collection
+  for (let i = 0; i < totalChunks; i++) {
+    const chunkData = base64.slice(i * PDF_CHUNK_CHAR_SIZE, (i + 1) * PDF_CHUNK_CHAR_SIZE);
+    await setDoc(doc(db, 'settings', `${baseKey}_chunk_${i}`), {
+      type: 'profile_pdf_chunk',
+      lang,
+      index: i,
+      totalChunks,
+      data: chunkData,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  // Clean up previous chunks if any
+  await cleanupProfileChunks(existingUrl, existingChunkCount);
+
+  const url = `${PDF_CHUNK_PREFIX}${baseKey}`;
+  const fileSizeKb = Math.max(1, Math.round(file.size / 1024));
+  const updatedAt = new Date().toISOString();
+
+  const patch: Partial<SiteSettingsData> =
+    lang === 'ar'
+      ? {
+          profileArUrl: url,
+          profileArChunkCount: totalChunks,
+          profileArFileSizeKb: fileSizeKb,
+          profileArUpdatedAt: updatedAt,
+        }
+      : {
+          profileEnUrl: url,
+          profileEnChunkCount: totalChunks,
+          profileEnFileSizeKb: fileSizeKb,
+          profileEnUpdatedAt: updatedAt,
+        };
+
+  await saveSiteSettings(patch, actorEmail);
+
+  await logAuditEvent({
+    action: 'UPLOAD_PROFILE_PDF',
+    actorEmail,
+    entityType: 'settings',
+    entityId: `profile_${lang}`,
+    details: `تم رفع ملف بروفايل الشركة (${lang.toUpperCase()}) بحجم ${fileSizeKb} كيلوبايت`,
+  });
+
+  return { url, chunkCount: totalChunks, fileSizeKb, updatedAt };
+}
+
+export async function resolveCompanyProfilePdfUrl(
+  url?: string,
+  chunkCount?: number,
+  fallbackUrl: string = DEFAULT_PROFILE_PDF_AR
+): Promise<{ url: string; isObjectUrl: boolean }> {
+  const target = (url || '').trim();
+  if (!target) {
+    return { url: fallbackUrl, isObjectUrl: false };
+  }
+  if (!target.startsWith(PDF_CHUNK_PREFIX)) {
+    return { url: target, isObjectUrl: false };
+  }
+  const baseKey = target.slice(PDF_CHUNK_PREFIX.length);
+  const count = chunkCount || 1;
+  try {
+    const snaps = await Promise.all(
+      Array.from({ length: count }, (_, i) => getDoc(doc(db, 'settings', `${baseKey}_chunk_${i}`)))
+    );
+    const parts: string[] = [];
+    for (const snap of snaps) {
+      if (!snap.exists()) {
+        return { url: fallbackUrl, isObjectUrl: false };
+      }
+      parts.push(String(snap.data().data || ''));
+    }
+    const bytes = base64ToUint8Array(parts.join(''));
+    const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+    return { url: URL.createObjectURL(blob), isObjectUrl: true };
+  } catch (err) {
+    console.warn('Failed to reassemble profile PDF from Firestore chunks, falling back:', err);
+    return { url: fallbackUrl, isObjectUrl: false };
+  }
+}
+
+export async function resetCompanyProfilePdf(
+  lang: 'ar' | 'en',
+  existingUrl?: string,
+  existingChunkCount?: number,
+  actorEmail = 'admin'
+): Promise<Partial<SiteSettingsData>> {
+  await cleanupProfileChunks(existingUrl, existingChunkCount);
+  const updatedAt = new Date().toISOString();
+  const patch: Partial<SiteSettingsData> =
+    lang === 'ar'
+      ? {
+          profileArUrl: DEFAULT_PROFILE_PDF_AR,
+          profileArChunkCount: 0,
+          profileArFileSizeKb: 755,
+          profileArTitle: DEFAULT_SITE_SETTINGS.profileArTitle,
+          profileArVersion: DEFAULT_SITE_SETTINGS.profileArVersion,
+          profileArUpdatedAt: updatedAt,
+        }
+      : {
+          profileEnUrl: DEFAULT_PROFILE_PDF_EN,
+          profileEnChunkCount: 0,
+          profileEnFileSizeKb: 670,
+          profileEnTitle: DEFAULT_SITE_SETTINGS.profileEnTitle,
+          profileEnVersion: DEFAULT_SITE_SETTINGS.profileEnVersion,
+          profileEnUpdatedAt: updatedAt,
+        };
+
+  await saveSiteSettings(patch, actorEmail);
+  return patch;
 }
 
 
