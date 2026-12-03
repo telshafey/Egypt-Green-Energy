@@ -15,6 +15,7 @@
         "heroSubtitleEn": { "type": "string", "maxLength": 500 },
         "heroImageUrl": { "type": "string", "maxLength": 500000 },
         "logoUrl": { "type": "string", "maxLength": 500000 },
+        "faviconUrl": { "type": "string", "maxLength": 500000 },
         "phonePrimary": { "type": "string", "maxLength": 50 },
         "phoneSecondary": { "type": "string", "maxLength": 50 },
         "email": { "type": "string", "maxLength": 100 },

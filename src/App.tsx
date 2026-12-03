@@ -138,11 +138,41 @@ export default function App() {
     };
   }, []);
 
-  // Dynamically update document dir and lang attributes
+  // Dynamically update document dir, lang, title, and browser tab favicon
   useEffect(() => {
     document.documentElement.lang = currentLang;
     document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr';
-  }, [currentLang]);
+
+    const companyAr = liveSettings?.companyNameAr || 'مصر للطاقة الخضراء ذ.م.م';
+    const companyEn = liveSettings?.companyNameEn || 'Egypt Green Energy L.L.C';
+    document.title =
+      currentLang === 'ar'
+        ? `${companyAr} | قطاع أنظمة التيار الخفيف والتكنولوجيا المتكاملة`
+        : `${companyEn} | Low Current Systems & Smart Infrastructure`;
+  }, [currentLang, liveSettings?.companyNameAr, liveSettings?.companyNameEn]);
+
+  useEffect(() => {
+    const activeFavicon =
+      liveSettings?.faviconUrl?.trim() ||
+      liveSettings?.logoUrl?.trim() ||
+      '/assets/aistudio/logo_emblem.png';
+
+    const updateOrCreateLink = (rel: string) => {
+      let linkEl = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+      if (!linkEl) {
+        linkEl = document.createElement('link');
+        linkEl.rel = rel;
+        document.head.appendChild(linkEl);
+      }
+      if (linkEl.getAttribute('href') !== activeFavicon) {
+        linkEl.href = activeFavicon;
+      }
+    };
+
+    updateOrCreateLink('icon');
+    updateOrCreateLink('shortcut icon');
+    updateOrCreateLink('apple-touch-icon');
+  }, [liveSettings?.faviconUrl, liveSettings?.logoUrl]);
 
   const handleToggleLang = () => {
     setCurrentLang((prev) => (prev === 'ar' ? 'en' : 'ar'));

@@ -145,6 +145,7 @@ export interface SiteSettingsData {
   heroCtaSecondaryAr?: string;
   heroImageUrl?: string;
   logoUrl?: string;
+  faviconUrl?: string;
   whatsAppNumber: string;
 
   // Stats Strip (The 4 Pillars)
@@ -580,6 +581,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsData = {
   heroCtaSecondaryAr: 'استعراض كتالوج الأنظمة المعتمدة',
   heroImageUrl: HERO_IMAGE,
   logoUrl: '',
+  faviconUrl: '/assets/aistudio/logo_emblem.png',
   whatsAppNumber: '201007196485',
 
   // Stats Strip (The 4 Pillars)

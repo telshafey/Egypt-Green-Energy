@@ -1199,6 +1199,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  // Set Browser Tab Favicon
+  const handleSetFaviconImage = async (url: string) => {
+    const updated = { ...settings, faviconUrl: url };
+    setSettings(updated);
+    try {
+      await saveSiteSettings(updated);
+      if (onSettingsUpdated) onSettingsUpdated(updated);
+      showToast('تم تعيين وحفظ أيقونة المتصفح (Favicon) بنجاح في فايربيز');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر حفظ أيقونة المتصفح';
+      showToast(msg, 'error');
+    }
+  };
+
+  // Upload Browser Tab Favicon directly from device
+  const handleFaviconFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/') && !file.name.toLowerCase().endsWith('.svg')) {
+      showToast('يرجى اختيار ملف صورة صالح (PNG شفاف، SVG، ICO، WebP)', 'error');
+      return;
+    }
+
+    try {
+      showToast('جارِ تجهيز وحفظ أيقونة المتصفح (Favicon)...', 'info');
+      const optimized = await optimizeImageForDatabase(file, {
+        maxWidth: 256,
+        maxHeight: 256,
+        quality: 0.92,
+        preserveTransparency: true,
+      });
+
+      const updated = { ...settings, faviconUrl: optimized.dataUrl };
+      setSettings(updated);
+
+      const newAsset: MediaAssetData = {
+        id: `media-favicon-${Date.now()}`,
+        title: `أيقونة المتصفح Favicon (${file.name})`,
+        url: optimized.dataUrl,
+        category: 'brand',
+        createdAt: new Date().toISOString(),
+        sizeKb: optimized.compressedSizeKb,
+        dimensions: `${optimized.width}x${optimized.height}`,
+        format: optimized.format,
+        source: 'upload',
+      };
+      await saveMediaAsset(newAsset);
+      setMediaAssets((prev) => [newAsset, ...prev]);
+
+      await saveSiteSettings(updated);
+      if (onSettingsUpdated) onSettingsUpdated(updated);
+      showToast(`تم رفع وتثبيت أيقونة المتصفح بنجاح (${optimized.compressedSizeKb} KB)`);
+      getFirestoreDatabaseStats().then(setDbStats).catch(console.warn);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر حفظ أيقونة المتصفح';
+      showToast(msg, 'error');
+    }
+  };
+
+  // Reset Browser Tab Favicon to official emblem
+  const handleResetToDefaultFavicon = async () => {
+    const updated = { ...settings, faviconUrl: '/assets/aistudio/logo_emblem.png' };
+    setSettings(updated);
+    try {
+      await saveSiteSettings(updated);
+      if (onSettingsUpdated) onSettingsUpdated(updated);
+      showToast('تمت استعادة أيقونة المتصفح الرسمية للشركة');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر استعادة أيقونة المتصفح';
+      showToast(msg, 'error');
+    }
+  };
+
   // Toggle individual section visibility on/off
   const handleToggleSectionVisibility = async (key: keyof SiteSettingsData) => {
     const currentVal = key === 'showMap' ? Boolean(settings[key]) : settings[key] !== false;
@@ -1968,6 +2042,115 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <p className="text-[11px] text-slate-400">
                       💡 <strong>نصيحة:</strong> يفضل استخدام صورة شعار بخلفية شفافة (PNG أو SVG) لتبدو بأعلى وضوح وأناقة على خلفيات الموقع الداكنة والفاتحة.
                     </p>
+                  </div>
+                </div>
+
+                {/* BROWSER TAB FAVICON SUB-SECTION */}
+                <div className="pt-5 mt-5 border-t border-slate-800 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                        <span>أيقونة المتصفح بجانب اسم الموقع (Browser Tab Favicon)</span>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">
+                          مفعّلة في التبويب
+                        </span>
+                      </h4>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        الشعار المصغر الذي يظهر في تبويب المتصفح بجانب عنوان الموقع ومفضلة الهاتف
+                      </p>
+                    </div>
+
+                    {settings.faviconUrl && settings.faviconUrl !== '/assets/aistudio/logo_emblem.png' && (
+                      <button
+                        type="button"
+                        onClick={handleResetToDefaultFavicon}
+                        className="text-xs text-slate-400 hover:text-amber-300 px-3 py-1.5 rounded-lg border border-slate-800 hover:border-amber-800 transition-colors cursor-pointer self-start sm:self-auto"
+                      >
+                        استعادة الأيقونة الرسمية
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+                    {/* Browser Tab Visual Mockup */}
+                    <div className="lg:col-span-5 p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5">
+                      <span className="block text-[10px] text-slate-400 font-mono">معاينة شكل التبويب في المتصفح:</span>
+                      <div className="bg-slate-950 rounded-t-xl border border-b-0 border-slate-800 px-3 py-2 flex items-center gap-2.5 max-w-full overflow-hidden">
+                        <img
+                          src={settings.faviconUrl?.trim() || settings.logoUrl?.trim() || '/assets/aistudio/logo_emblem.png'}
+                          alt="Browser Favicon Preview"
+                          className="w-4 h-4 rounded-sm object-contain shrink-0"
+                        />
+                        <span className="text-[11px] font-medium text-slate-200 truncate flex-1">
+                          {settings.companyNameAr || 'شركة مصر للطاقة الخضراء ذ.م.م'} | قطاع أنظمة التيار الخفيف
+                        </span>
+                        <span className="text-[10px] text-slate-500 shrink-0">✕</span>
+                      </div>
+                    </div>
+
+                    {/* Controls */}
+                    <div className="lg:col-span-7 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-xs font-semibold text-slate-300">
+                          رابط أو ملف أيقونة المتصفح (Favicon 1:1)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openMediaPicker('logo', settings.faviconUrl, 'اختيار أيقونة المتصفح من الوسائط', (url) => {
+                                handleSetFaviconImage(url);
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-sky-400 border border-slate-700 transition-colors cursor-pointer"
+                          >
+                            <ImageIcon className="w-3 h-3" />
+                            <span>من الوسائط</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openImageEditor(
+                                settings.faviconUrl?.trim() || '/assets/aistudio/logo_emblem.png',
+                                'logo',
+                                'تعديل وقص أيقونة المتصفح (1:1)',
+                                async (res) => {
+                                  handleSetFaviconImage(res.dataUrl);
+                                }
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-purple-400 border border-slate-700 transition-colors cursor-pointer"
+                          >
+                            <Crop className="w-3 h-3" />
+                            <span>قص وتعديل</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={settings.faviconUrl || '/assets/aistudio/logo_emblem.png'}
+                          onChange={(e) => setSettings({ ...settings, faviconUrl: e.target.value })}
+                          placeholder="/assets/aistudio/logo_emblem.png"
+                          className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-sky-500 dir-ltr text-start"
+                        />
+                        <label
+                          htmlFor="favicon-file-uploader"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer shrink-0"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>رفع أيقونة</span>
+                        </label>
+                        <input
+                          type="file"
+                          id="favicon-file-uploader"
+                          accept="image/*"
+                          onChange={handleFaviconFileUpload}
+                          className="hidden"
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
